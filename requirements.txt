@@ -1,0 +1,8 @@
+streamlit
+pandas
+torch
+transformers
+sentencepiece
+tqdm
+matplotlib
+wordcloud
