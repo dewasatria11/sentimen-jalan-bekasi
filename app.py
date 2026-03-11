@@ -37,15 +37,35 @@ html, body, [data-testid="stAppViewContainer"] {
 
 /* ── Hide Streamlit default footer/menu ── */
 #MainMenu, footer { visibility: hidden; }
-[data-testid="collapsedControl"] {
+
+/* Sidebar toggle button — aggressively visible */
+[data-testid="collapsedControl"],
+[data-testid="collapsedControl"] button {
     visibility: visible !important;
+    opacity: 1 !important;
     display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     background-color: #111111 !important;
-    border-radius: 0 8px 8px 0 !important;
-    box-shadow: 3px 2px 8px rgba(0,0,0,0.18) !important;
-    min-width: 28px !important;
+    border-radius: 0 10px 10px 0 !important;
+    box-shadow: 4px 0 12px rgba(0,0,0,0.25) !important;
+    min-width: 32px !important;
+    min-height: 48px !important;
+    position: fixed !important;
+    left: 0 !important;
+    top: 50% !important;
+    z-index: 99999 !important;
+    cursor: pointer !important;
+    border: none !important;
 }
-[data-testid="collapsedControl"] svg { fill: #FFFFFF !important; stroke: #FFFFFF !important; }
+[data-testid="collapsedControl"] svg,
+[data-testid="collapsedControl"] button svg,
+[data-testid="collapsedControl"] *[class*="icon"],
+[data-testid="collapsedControl"] * {
+    fill: #FFFFFF !important;
+    stroke: #FFFFFF !important;
+    color: #FFFFFF !important;
+}
 
 /* ── KPI CARD ── */
 .kpi-card {
@@ -198,40 +218,51 @@ with col_m3:
     </div>""", unsafe_allow_html=True)
 
 with st.expander("🔍 Lihat Sampel Data (10 baris pertama)", expanded=False):
-    st.dataframe(df.head(10), use_container_width=True)
+    st.dataframe(df.head(10), width="stretch")
 
 
 # ─── LOAD MODEL & ANALYZE ───────────────────────────────────────────────────────
 st.markdown('<div class="section-title">🤖 Prediksi Sentimen (IndoBERT)</div>', unsafe_allow_html=True)
 
-@st.cache_resource(show_spinner=False)
-def load_model():
-    model_name = "mdhugol/indonesia-bert-sentiment-classification"
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForSequenceClassification.from_pretrained(model_name)
-    return pipeline("sentiment-analysis", model=model, tokenizer=tokenizer)
+import os
+CACHE_CSV = "tiktok_comments_sentiment_final.csv"
 
-with st.spinner("🔄 Memuat model IndoBERT..."):
-    sentiment_analyzer = load_model()
+if os.path.exists(CACHE_CSV):
+    # ✅ Load dari CSV — instan, tidak perlu jalankan model
+    cached_df = pd.read_csv(CACHE_CSV)
+    if "sentiment" in cached_df.columns and len(cached_df) == len(df):
+        df["sentiment"] = cached_df["sentiment"].values
+        st.success(f"✅ Hasil sentimen dimuat dari cache ({len(df):,} komentar) — **Instan!**")
+    else:
+        os.remove(CACHE_CSV)
+        st.rerun()
+else:
+    # ── Belum ada cache → jalankan inferensi (hanya sekali seumur hidup) ──────
+    @st.cache_resource(show_spinner=False)
+    def load_model():
+        model_name = "mdhugol/indonesia-bert-sentiment-classification"
+        tokenizer = AutoTokenizer.from_pretrained(model_name)
+        model = AutoModelForSequenceClassification.from_pretrained(model_name)
+        return pipeline("sentiment-analysis", model=model, tokenizer=tokenizer)
 
-@st.cache_data(show_spinner=False)
-def run_inference(_analyzer, texts):
+    with st.spinner("🔄 Memuat model IndoBERT..."):
+        sentiment_analyzer = load_model()
+
     label_map = {"LABEL_0": "Negative", "LABEL_1": "Neutral", "LABEL_2": "Positive"}
-    results = []
-    for text in texts:
-        try:
-            out = _analyzer(text[:512])[0]
-            results.append(label_map.get(out["label"], "Neutral"))
-        except Exception:
-            results.append("Neutral")
-    return results
-
-info_box = st.info("⚡ Menjalankan inferensi sentimen pada seluruh dataset...")
-t0 = time.time()
-df["sentiment"] = run_inference(sentiment_analyzer, df["comment_clean"].tolist())
-elapsed = time.time() - t0
-info_box.empty()
-st.success(f"✅ Inferensi selesai dalam **{elapsed:.1f} detik** untuk **{len(df):,}** komentar.")
+    info_box = st.info("⚡ Menjalankan inferensi sentimen — ini hanya terjadi sekali...")
+    t0 = time.time()
+    truncated = [t[:512] for t in df["comment_clean"].tolist()]
+    try:
+        outputs = sentiment_analyzer(truncated, batch_size=32, truncation=True, max_length=128)
+        df["sentiment"] = [label_map.get(o["label"], "Neutral") for o in outputs]
+    except Exception:
+        df["sentiment"] = df["comment_clean"].apply(
+            lambda x: label_map.get(sentiment_analyzer(x[:512])[0]["label"], "Neutral")
+        )
+    elapsed = time.time() - t0
+    info_box.empty()
+    st.success(f"✅ Inferensi selesai dalam **{elapsed:.1f} detik** — hasil disimpan ke cache.")
+    df.to_csv(CACHE_CSV, index=False)
 
 
 # ─── KPI CARDS SENTIMENT ────────────────────────────────────────────────────────
@@ -302,7 +333,7 @@ with col_chart:
                ncol=3, frameon=False, fontsize=10)
     ax1.set_title("", pad=0)
     fig1.tight_layout()
-    st.pyplot(fig1, use_container_width=True)
+    st.pyplot(fig1, width="stretch")
     plt.close(fig1)
 
 # ── Bar Chart
@@ -321,7 +352,7 @@ with col_bar:
     ax2.tick_params(axis="x", labelsize=12, colors="#111111")
     ax2.set_ylim(0, counts.max() * 1.18)
     fig2.tight_layout()
-    st.pyplot(fig2, use_container_width=True)
+    st.pyplot(fig2, width="stretch")
     plt.close(fig2)
 
 
@@ -346,7 +377,7 @@ def render_wc(text_data, title, colormap="Greys"):
     ax.imshow(wc, interpolation="bilinear")
     ax.axis("off")
     fig.tight_layout(pad=0)
-    st.pyplot(fig, use_container_width=True)
+    st.pyplot(fig, width="stretch")
     plt.close(fig)
 
 with tab_all:
@@ -374,7 +405,7 @@ st.dataframe(
     df_show[["comment_clean", "sentiment"]].rename(
         columns={"comment_clean": "Komentar", "sentiment": "Sentimen"}
     ).reset_index(drop=True),
-    use_container_width=True,
+    width="stretch",
     height=300,
 )
 st.caption(f"Menampilkan {len(df_show):,} dari {total:,} komentar")
